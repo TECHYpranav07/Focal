@@ -1,7 +1,7 @@
 from fastapi import HTTPException, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import lazyload
+from sqlalchemy.orm import joinedload
 
 from app.models.models import Event, EventMember, Photo, generate_invite_code
 from app.schemas.event import EventCreate
@@ -106,7 +106,7 @@ async def get_event_detail(event_id: int, user_id: int, db: AsyncSession) -> dic
             detail="You are not a member of this event",
         )
 
-    result = await db.execute(select(Event).where(Event.id == event_id))
+    result = await db.execute(select(Event).options(joinedload(Event.host)).where(Event.id == event_id))
     event = result.scalar_one_or_none()
     if event is None:
         raise HTTPException(
@@ -195,7 +195,7 @@ async def join_event(invite_code: str, user_id: int, db: AsyncSession) -> Event:
 async def verify_membership(event_id: int, user_id: int, db: AsyncSession) -> EventMember:
     """Verify user is a member of the event, raise 403 if not."""
     result = await db.execute(
-        select(EventMember).options(lazyload("*")).where(
+        select(EventMember).where(
             EventMember.event_id == event_id,
             EventMember.user_id == user_id,
         )

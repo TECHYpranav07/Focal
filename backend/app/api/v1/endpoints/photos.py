@@ -1,9 +1,10 @@
 from fastapi import APIRouter, Depends, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.core.deps import get_current_user
 from app.db.session import get_db
-from app.models.models import Photo, User
+from app.models.models import FaceEmbedding, Match, Photo, User
 from app.schemas.photo import PhotoResponse, PhotoUploadResponse
 from app.services import event_service, photo_service
 
@@ -34,5 +35,10 @@ async def list_photos(
 ):
     """List event photos visible to this member."""
     member = await event_service.verify_membership(event_id, current_user.id, db)
-    photos = await db.scalars(photo_service.visible_photos(member).order_by(Photo.created_at.desc()))
+    photos = await db.scalars(photo_service.visible_photos(member).options(
+        selectinload(Photo.face_embeddings)
+        .defer(FaceEmbedding.embedding).defer(FaceEmbedding.clothing_hist)
+        .selectinload(FaceEmbedding.matches)
+        .joinedload(Match.user).load_only(User.username)
+    ).order_by(Photo.created_at.desc()))
     return [PhotoResponse.model_validate(p) for p in photos]

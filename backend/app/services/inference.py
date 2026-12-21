@@ -1,4 +1,4 @@
-"""One warm, replaceable DeepFace process per API worker."""
+"""One warm, replaceable ONNX process per API worker."""
 
 import asyncio
 import json
@@ -53,64 +53,92 @@ async def represent(path: str | None, model: str, detector: str, selfie: bool = 
         _lock.release()
 
 
+class Pipeline:
+    def __init__(self):
+        import cv2
+
+        cv2.setNumThreads(1)
+        root = Path(os.getenv("FOCAL_MODEL_DIR", "onnx_models"))
+        self.detector = cv2.FaceDetectorYN.create(
+            str(root / "face_detection_yunet_2023mar.onnx"), "", (320, 320), 0.55, 0.3
+        )
+        self.recognizer = cv2.FaceRecognizerSF.create(
+            str(root / "face_recognition_sface_2021dec.onnx"), ""
+        )
+
+    def _feature(self, aligned):
+        import numpy as np
+
+        vector = self.recognizer.feature(aligned).reshape(-1).astype(np.float32)
+        norm = np.linalg.norm(vector)
+        if vector.size != 128 or not np.isfinite(norm) or norm <= 0:
+            raise ValueError("Invalid SFace feature")
+        return vector / norm
+
+    def warmup(self):
+        import numpy as np
+
+        self.detector.setInputSize((320, 320))
+        self.detector.detect(np.zeros((320, 320, 3), np.uint8))
+        self._feature(np.zeros((112, 112, 3), np.uint8))
+
+    def faces(self, path, selfie):
+        import cv2
+        import numpy as np
+        from PIL import Image, ImageOps
+
+        with Image.open(path) as source:
+            image = ImageOps.exif_transpose(source).convert("RGB")
+        width, height = image.size
+        limit = 960 if selfie else 1600
+        image.thumbnail((limit, limit))
+        w, h = image.size
+        if min(w, h) < 24:
+            return []
+        bgr = cv2.cvtColor(np.asarray(image), cv2.COLOR_RGB2BGR)
+        self.detector.setInputSize((w, h))
+        _, rows = self.detector.detect(bgr)
+        faces = []
+        if rows is None:
+            return faces
+        for row in rows:
+            x, y, bw, bh = row[:4]
+            score = float(row[-1])
+            left, top = max(0, round(x)), max(0, round(y))
+            right, bottom = min(w, round(x + bw)), min(h, round(y + bh))
+            if score < 0.55 or min(bw, bh, right - left, bottom - top) < 24:
+                continue
+            aligned = self.recognizer.alignCrop(bgr, row)
+            faces.append({
+                "embedding": self._feature(aligned).tolist(),
+                "face_confidence": score,
+                "facial_area": {
+                    "x": round(left * width / w), "y": round(top * height / h),
+                    "w": round(right * width / w) - round(left * width / w),
+                    "h": round(bottom * height / h) - round(top * height / h),
+                },
+            })
+        return faces
+
+
 def _run():
-    # Reserve the original stdout for responses, including during native imports.
+    # Keep native library output off the JSON response channel.
     output = os.fdopen(os.dup(1), "w")
     os.dup2(2, 1)
-    logging.basicConfig(level=logging.INFO)
-    import cv2
-    import numpy as np
-    from deepface import DeepFace
-
-    cv2.setNumThreads(1)
+    pipeline = Pipeline()
+    if sys.argv[1:] == ["--check"]:
+        pipeline.warmup()
+        return
     for line in sys.stdin:
         path, model, detector, selfie = json.loads(line)
-        started = monotonic()
-        logger.info("DeepFace.represent start model=%s detector=%s warmup=%s", model, detector, path is None)
-        if os.getenv("FOCAL_OFFLINE_MODELS") == "1":
-            weights = Path(os.environ["DEEPFACE_HOME"]) / ".deepface/weights/arcface_weights.h5"
-            if (model, detector) != ("ArcFace", "opencv") or not weights.is_file():
-                raise RuntimeError("Offline image requires bundled ArcFace weights and opencv detector")
-        image = path
+        if (model, detector) != ("SFace", "yunet"):
+            raise ValueError("Expected RECOGNITION_MODEL=SFace and DETECTOR_BACKEND=yunet")
         if path is None:
-            image = np.zeros((224, 224, 3), dtype=np.uint8)
-        elif selfie:
-            image = cv2.imread(path)
-            if image is None:
-                raise ValueError("Cannot decode selfie")
-            scale = 800 / max(image.shape[:2])
-            if scale < 1:
-                size = tuple(max(1, round(dim * scale)) for dim in image.shape[1::-1])
-                image = cv2.resize(image, size, interpolation=cv2.INTER_AREA)
-        try:
-            faces = DeepFace.represent(
-                img_path=image, model_name=model, detector_backend=detector,
-                enforce_detection=path is not None,
-            )
-        except ValueError as exc:
-            if not str(exc).startswith("Face could not be detected"):
-                raise
+            pipeline.warmup()
             faces = []
-        # Haar opencv misses angled, glasses, or dimly lit faces; fall back to bundled DNN SSD.
-        if path is not None and not faces and detector == "opencv":
-            weights_dir = Path(os.environ.get("DEEPFACE_HOME", str(Path.home()))) / ".deepface/weights"
-            ssd_model = weights_dir / "res10_300x300_ssd_iter_140000.caffemodel"
-            ssd_proto = weights_dir / "deploy.prototxt"
-            if ssd_model.is_file() and ssd_proto.is_file():
-                logger.info("DeepFace.represent retrying with bundled ssd detector")
-                try:
-                    faces = DeepFace.represent(
-                        img_path=image, model_name=model, detector_backend="ssd",
-                        enforce_detection=True,
-                    )
-                    detector = "ssd"
-                except ValueError as exc:
-                    if not str(exc).startswith("Face could not be detected"):
-                        raise
-                    faces = []
-        logger.info("DeepFace.represent end detector=%s faces=%d elapsed=%.3fs",
-                    detector, len(faces), monotonic() - started)
-        print(json.dumps(faces, default=lambda value: value.tolist()), file=output, flush=True)
+        else:
+            faces = pipeline.faces(path, selfie)
+        print(json.dumps(faces), file=output, flush=True)
 
 
 if __name__ == "__main__":

@@ -12,11 +12,23 @@ from app.services import event_service, face_service
 
 logger = logging.getLogger(__name__)
 
+_running: set[int] = set()
+
 router = APIRouter(prefix="/events", tags=["Face Processing"])
 
 
 async def _run_matching(event_id: int) -> None:
     """Background task that runs the full face matching pipeline."""
+    if event_id in _running:
+        return
+    _running.add(event_id)
+    try:
+        await _process(event_id)
+    finally:
+        _running.discard(event_id)
+
+
+async def _process(event_id: int) -> None:
     async with async_session_factory() as db:
         try:
             result = await face_service.match_faces_for_event(event_id, db)

@@ -40,10 +40,10 @@ class User(Base):
     created_at = Column(DateTime(timezone=True), default=_utcnow, nullable=False)
 
     # Relationships
-    hosted_events = relationship("Event", back_populates="host", lazy="selectin")
-    memberships = relationship("EventMember", back_populates="user", lazy="selectin")
-    selfies = relationship("Selfie", back_populates="user", lazy="selectin")
-    matches = relationship("Match", back_populates="user", lazy="selectin")
+    hosted_events = relationship("Event", back_populates="host", lazy="raise")
+    memberships = relationship("EventMember", back_populates="user", lazy="raise")
+    selfies = relationship("Selfie", back_populates="user", lazy="raise")
+    matches = relationship("Match", back_populates="user", lazy="raise")
 
 
 class Event(Base):
@@ -62,11 +62,11 @@ class Event(Base):
     created_at = Column(DateTime(timezone=True), default=_utcnow, nullable=False)
 
     # Relationships
-    host = relationship("User", back_populates="hosted_events", lazy="selectin")
-    members = relationship("EventMember", back_populates="event", lazy="selectin")
-    photos = relationship("Photo", back_populates="event", lazy="selectin")
-    selfies = relationship("Selfie", back_populates="event", lazy="selectin")
-    matches = relationship("Match", back_populates="event", lazy="selectin")
+    host = relationship("User", back_populates="hosted_events", lazy="raise")
+    members = relationship("EventMember", back_populates="event", lazy="raise")
+    photos = relationship("Photo", back_populates="event", lazy="raise")
+    selfies = relationship("Selfie", back_populates="event", lazy="raise")
+    matches = relationship("Match", back_populates="event", lazy="raise")
 
 
 class EventMember(Base):
@@ -87,8 +87,8 @@ class EventMember(Base):
     joined_at = Column(DateTime(timezone=True), default=_utcnow, nullable=False)
 
     # Relationships
-    event = relationship("Event", back_populates="members", lazy="selectin")
-    user = relationship("User", back_populates="memberships", lazy="selectin")
+    event = relationship("Event", back_populates="members", lazy="raise")
+    user = relationship("User", back_populates="memberships", lazy="raise")
 
 
 class Photo(Base):
@@ -108,10 +108,10 @@ class Photo(Base):
     created_at = Column(DateTime(timezone=True), default=_utcnow, nullable=False)
 
     # Relationships
-    event = relationship("Event", back_populates="photos", lazy="selectin")
-    uploader = relationship("User", lazy="selectin")
-    face_embeddings = relationship("FaceEmbedding", back_populates="photo", lazy="selectin")
-    matches = relationship("Match", back_populates="photo", lazy="selectin")
+    event = relationship("Event", back_populates="photos", lazy="raise")
+    uploader = relationship("User", lazy="raise")
+    face_embeddings = relationship("FaceEmbedding", back_populates="photo", lazy="raise")
+    matches = relationship("Match", back_populates="photo", lazy="raise")
 
     @property
     def faces(self) -> list[dict]:
@@ -153,8 +153,8 @@ class Selfie(Base):
     created_at = Column(DateTime(timezone=True), default=_utcnow, nullable=False)
 
     # Relationships
-    event = relationship("Event", back_populates="selfies", lazy="selectin")
-    user = relationship("User", back_populates="selfies", lazy="selectin")
+    event = relationship("Event", back_populates="selfies", lazy="raise")
+    user = relationship("User", back_populates="selfies", lazy="raise")
 
 
 class FaceEmbedding(Base):
@@ -172,8 +172,8 @@ class FaceEmbedding(Base):
     created_at = Column(DateTime(timezone=True), default=_utcnow, nullable=False)
 
     # Relationships
-    photo = relationship("Photo", back_populates="face_embeddings", lazy="selectin")
-    matches = relationship("Match", back_populates="face_embedding", lazy="selectin")
+    photo = relationship("Photo", back_populates="face_embeddings", lazy="raise")
+    matches = relationship("Match", back_populates="face_embedding", lazy="raise")
 
 
 class Match(Base):
@@ -188,7 +188,7 @@ class Match(Base):
     created_at = Column(DateTime(timezone=True), default=_utcnow, nullable=False)
 
     # Relationships
-    event = relationship("Event", back_populates="matches", lazy="selectin")
-    photo = relationship("Photo", back_populates="matches", lazy="selectin")
-    user = relationship("User", back_populates="matches", lazy="selectin")
-    face_embedding = relationship("FaceEmbedding", back_populates="matches", lazy="selectin")
+    event = relationship("Event", back_populates="matches", lazy="raise")
+    photo = relationship("Photo", back_populates="matches", lazy="raise")
+    user = relationship("User", back_populates="matches", lazy="raise")
+    face_embedding = relationship("FaceEmbedding", back_populates="matches", lazy="raise")

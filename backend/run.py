@@ -1,11 +1,5 @@
 import os
 
-# Limit TensorFlow CPU memory footprint and thread pools to prevent container OOM crashes
-os.environ["OMP_NUM_THREADS"] = "1"
-os.environ["TF_NUM_INTRAOP_THREADS"] = "1"
-os.environ["TF_NUM_INTEROP_THREADS"] = "1"
-os.environ["TF_CPP_MIN_LOG_LEVEL"] = "3"
-
 import uvicorn
 
 if __name__ == "__main__":

@@ -30,15 +30,11 @@ class Settings(BaseSettings):
     UPLOAD_DIR: str = "uploads"
 
     # Face matching
-    RECOGNITION_MODEL: str = "ArcFace"
-    SIMILARITY_THRESHOLD: float = 0.38
-    FALLBACK_THRESHOLD: float = 0.32
-    DETECTOR_BACKEND: str = "opencv"
-    INSURANCE_THRESHOLD: float = 0.28
-    ENABLE_INSURANCE_MATCHING: bool = False
-
-    # Migrations
-    ALLOW_DESTRUCTIVE_MIGRATION: bool = False
+    RECOGNITION_MODEL: str = "SFace"
+    SIMILARITY_THRESHOLD: float = 0.40
+    FALLBACK_THRESHOLD: float = 0.35
+    DETECTOR_BACKEND: str = "yunet"
+    MATCH_MARGIN: float = 0.04
 
     @model_validator(mode="after")
     def validate_secret_key(self) -> "Settings":

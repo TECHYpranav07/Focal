@@ -6,7 +6,7 @@ from struct import error as StructError
 from pathlib import Path
 
 from fastapi import HTTPException, UploadFile, status
-from PIL import Image
+from PIL import Image, ImageOps
 from starlette.concurrency import run_in_threadpool
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -40,6 +40,27 @@ async def _save_image(file: UploadFile, directory: Path) -> Path:
     return path
 
 
+def thumbnail_path(path: Path) -> Path:
+    return path.with_suffix(".thumb.webp")
+
+
+def _save_thumbnail(path: Path) -> None:
+    try:
+        with Image.open(path) as image:
+            image.thumbnail((480, 480))
+            preview = ImageOps.exif_transpose(image).convert("RGB")
+            buffer = BytesIO()
+            preview.save(buffer, "WEBP", quality=78)
+            temporary = path.with_suffix(".thumb.tmp")
+            try:
+                temporary.write_bytes(buffer.getvalue())
+                temporary.replace(thumbnail_path(path))
+            finally:
+                temporary.unlink(missing_ok=True)
+    except Exception:
+        logger.warning("Thumbnail generation failed for %s", path.name, exc_info=True)
+
+
 async def save_photos(
     event_id: int,
     user_id: int,
@@ -55,7 +76,9 @@ async def save_photos(
     for file in files:
         file_path = await _save_image(file, photos_dir)
 
+        await run_in_threadpool(_save_thumbnail, file_path)
         photo = Photo(
+            face_embeddings=[],
             event_id=event_id,
             uploaded_by=user_id,
             filename=file_path.name,
@@ -66,8 +89,6 @@ async def save_photos(
         saved_photos.append(photo)
 
     await db.flush()
-    for photo in saved_photos:
-        await db.refresh(photo)
 
     return saved_photos
 

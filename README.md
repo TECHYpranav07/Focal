@@ -1,27 +1,29 @@
-# Focal — AI-Powered Photo Distribution App
+# Focal v2 — Event photo distribution
 
-**Focal** is an AI-powered photo distribution application that automatically matches and distributes group event photos to the correct people using face recognition. After a group event (trip, wedding, college fest, hackathon), all photos end up on one device. Focal solves the manual sorting process automatically using face embeddings (ArcFace) and face detection (RetinaFace).
+Focal matches people in group photos to their event selfies and delivers personal galleries through a Vercel web client.
 
----
-
-## 🏗️ Architecture
-
-Focal is designed as a decoupled modern web application:
-- **Frontend**: A React + Vite SPA built with custom premium dark vanilla CSS design tokens, hosted on **Vercel**.
-- **Backend**: A FastAPI server running inside a Docker container on **Hugging Face Spaces**, storing data in a local SQLite database and a persistent file volume.
+## Architecture
 
 ```mermaid
-graph TD
-    User([Guest / Host]) -->|HTTPS / Axios| FE[React Web Client Vercel]
-    FE -->|Authenticated API Requests| BE[FastAPI Backend HF Spaces]
-    subgraph Hugging Face Space Container
-        BE -->|Async DB Sessions| DB[(SQLite Database)]
-        BE -->|Save Photos / Selfies| FS[File System Storage]
-        BE -->|Thread-safe Executor| TF[DeepFace / ArcFace AI Engine]
+flowchart LR
+    B["Browser · Vercel SPA"] -->|HTTPS + JWT| API
+    subgraph HF["Hugging Face Space · Docker · 2 vCPU / 16 GB"]
+        API["FastAPI · port 7860"] -->|background task| M["NumPy matching"]
+        API -->|selfie| W["Supervised OpenCV worker"]
+        M -->|photo path| W
+        W --> Y["YuNet detection + landmarks"]
+        Y --> S["SFace alignment + 128-D features"]
+        S -->|normalized vectors| M
+        API --> F["Originals + WebP previews"]
+        W -->|read| F
     end
+    API <-->|membership, galleries, progress| DB["Supabase Postgres"]
+    M -->|commit per photo| DB
 ```
 
----
+The API validates one face per selfie. The worker aligns faces and extracts normalized features. NumPy combines each member’s best selfie (65%) and centroid (35%), rejects ambiguous winners, and assigns at most one face per member per photo. Clothing has no influence. Each photo commit updates processing progress. Authorized clients can request 480 px WebP previews with `?thumb=1`.
+
+See the [backend guide](backend/README.md) for model licenses, offline checks, thresholds, storage and legacy event migration.
 
 ## 🚀 Quick Start Guide
 
@@ -42,8 +44,10 @@ graph TD
 3. Install dependencies:
    ```bash
    pip install -r requirements.txt
+   python download_models.py
+   python -m app.services.inference --check
    ```
-4. Copy the environment template and configure:
+4. Copy the environment template, set a stable `SECRET_KEY`, and remove stale model or threshold overrides:
    ```bash
    copy .env.example .env
    ```
@@ -100,13 +104,11 @@ docker compose up --build
 | `PORT` | Port the FastAPI application listens on. | `7860` |
 | `DATABASE_URL` | SQLite async connection URL. | `sqlite+aiosqlite:///./focal.db` |
 | `CORS_ORIGINS` | Additional allowed origins, comma-separated. Local development origins are built in. | Empty |
-| `RECOGNITION_MODEL` | Face recognition model for embeddings. | `ArcFace` |
-| `DETECTOR_BACKEND` | Face detector model backend. | `retinaface` |
-| `SIMILARITY_THRESHOLD` | Minimum cosine similarity score for face matches ($\ge 0.38$). | `0.38` |
-| `FALLBACK_THRESHOLD` | Relaxed matching threshold fallback ($\ge 0.32$). | `0.32` |
-| `INSURANCE_THRESHOLD` | Absolute minimum similarity score if no faces match ($\ge 0.28$). | `0.28` |
-| `ENABLE_INSURANCE_MATCHING`| Enables distribution insurance to prevent unassigned photos. | `false` |
-| `ALLOW_DESTRUCTIVE_MIGRATION`| Allows DB tables to reset on model change to prevent crashes. | `false` |
+| `RECOGNITION_MODEL` | SFace float32 embeddings | `SFace` |
+| `DETECTOR_BACKEND` | OpenCV face detector | `yunet` |
+| `SIMILARITY_THRESHOLD` | Face acceptance threshold | `0.40` |
+| `FALLBACK_THRESHOLD` | Lower bound with two supporting selfies | `0.35` |
+| `MATCH_MARGIN` | Minimum lead over runner-up user | `0.04` |
 
 ### Web Client Configuration (`web/.env`)
 
@@ -118,7 +120,6 @@ docker compose up --build
 
 ## ☁️ Production Deployment
 
-**Vercel + Render beta** — Deploy `backend/` as a single Docker service on Render. Mount a persistent disk writable by UID 10001 at `/app/uploads` for images and the default SQLite database. Set a stable `SECRET_KEY`, keep destructive migration disabled, and set `CORS_ORIGINS` to the Vercel origin. Deploy `web/` on Vercel with `VITE_API_URL` set to the Render service origin.
 
 ### 1. Backend — Hugging Face Spaces (Docker SDK)
 
@@ -126,7 +127,8 @@ docker compose up --build
 2. Choose **Docker** as the SDK and use the **Blank** template.
 3. In your Space's Settings, add your environment secrets:
    - `SECRET_KEY`: A secure random password (e.g. `openssl rand -hex 32`).
-4. Clone the repository and push only the `backend` folder contents, OR push the repository contents directly to the Space's Git remote. Hugging Face will automatically build and start the Docker container on port `7860`.
+   - `DATABASE_URL` points to Supabase Postgres. Set `CORS_ORIGINS` to the Vercel web origin.
+4. Deploy the contents of `backend/` at the Space root. Use persistent storage for `UPLOAD_DIR` writable by UID 10001. The image listens on port 7860.
 
 ### 2. Frontend — Vercel
 
@@ -140,10 +142,6 @@ docker compose up --build
 
 ---
 
-## 🔒 Security & Reliability Enhancements
+## Reliability and access
 
-Focal has been hardened for production readiness:
-- **Fail-Fast Safety**: Prevents backend boot if `SECRET_KEY` is missing in production.
-- **Auth-Gated Media**: Uploaded event photos and user selfies are completely protected behind JWT checks. Direct file access is rejected, preventing leaking of photos.
-- **Asynchronous AI Executions**: Wraps heavy DeepFace representations in a thread pool executor to prevent freezing the FastAPI event loop.
-- **Batch Queries**: Solves N+1 SQL bottlenecks up front. Completed photos, matches, and face database listings are queried in single batch queries.
+The API checks membership and photo visibility for originals and previews. One supervised OpenCV process keeps both models warm. Event and gallery queries load only the relationships needed for their responses. Supabase stores metadata and embeddings. Keep uploaded files on persistent storage across Space restarts.

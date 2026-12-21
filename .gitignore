@@ -37,3 +37,5 @@ web/.env
 Thumbs.db
 
 .vercel
+
+/backend/onnx_models/

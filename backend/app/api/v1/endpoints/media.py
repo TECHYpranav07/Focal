@@ -21,6 +21,7 @@ async def serve_photo(
     filename: str,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
+    thumb: bool = False,
 ):
     """Apply the same visibility rules as the event photo list."""
     event_id = await db.scalar(select(Photo.event_id).where(Photo.filename == filename))
@@ -33,6 +34,10 @@ async def serve_photo(
 
     # Resolve safe path
     file_path = Path(photo.file_path)
+    if thumb:
+        preview = photo_service.thumbnail_path(file_path)
+        if preview.is_file():
+            return FileResponse(str(preview), media_type="image/webp")
     if not file_path.exists():
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
