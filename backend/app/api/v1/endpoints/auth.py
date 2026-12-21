@@ -1,4 +1,6 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.routing import APIRoute
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.deps import get_current_user
@@ -7,7 +9,24 @@ from app.models.models import User
 from app.schemas.auth import TokenResponse, UserLogin, UserRegister, UserResponse
 from app.services import auth_service
 
-router = APIRouter(prefix="/auth", tags=["Authentication"])
+class AuthRoute(APIRoute):
+    def get_route_handler(self):
+        handler = super().get_route_handler()
+
+        async def handle(request: Request):
+            try:
+                return await handler(request)
+            except RequestValidationError as exc:
+                # Never echo the submitted password in a validation response.
+                error = exc.errors()[0]
+                field = str(error["loc"][-1]).replace("_", " ").capitalize()
+                message = error["msg"].removeprefix("Value error, ")
+                raise HTTPException(400, detail=f"{field}: {message}") from None
+
+        return handle
+
+
+router = APIRouter(prefix="/auth", tags=["Authentication"], route_class=AuthRoute)
 
 
 @router.post("/register", response_model=TokenResponse, status_code=201)

@@ -3,11 +3,10 @@ import axios from 'axios';
 import { API_ENDPOINTS } from '../constants/api';
 
 export interface User {
-  id: string;
+  id: number;
   username: string;
   email: string;
-  avatar_url?: string;
-  created_at: string;
+  avatar_url?: string | null;
 }
 
 interface AuthContextType {
@@ -27,76 +26,61 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [token, setToken] = useState<string | null>(localStorage.getItem('focal_token'));
   const [loading, setLoading] = useState(true);
 
-  // Configure global Axios headers on mount
+  // Only session restoration blocks the router. Forms manage their own pending state.
   useEffect(() => {
-    if (token) {
-      axios.defaults.headers.common['Authorization'] = `Bearer ${token}`;
-      fetchProfile();
-    } else {
-      delete axios.defaults.headers.common['Authorization'];
-      setUser(null);
+    if (!token || user) {
       setLoading(false);
+      return;
     }
-  }, [token]);
+    axios.defaults.headers.common.Authorization = `Bearer ${token}`;
+    const controller = new AbortController();
+    void fetchProfile(controller.signal);
+    return () => controller.abort();
+  }, [token, user]);
 
-  const fetchProfile = async () => {
+  const fetchProfile = async (signal?: AbortSignal) => {
     try {
-      const response = await axios.get(API_ENDPOINTS.ME);
-      setUser(response.data);
+      const response = await axios.get(API_ENDPOINTS.ME, { signal, timeout: 30000 });
+      if (!signal?.aborted && localStorage.getItem('focal_token') === token) {
+        setUser(response.data);
+      }
     } catch (error) {
-      console.error('Failed to fetch profile', error);
-      logout();
+      if (!signal?.aborted && localStorage.getItem('focal_token') === token &&
+          axios.isAxiosError(error) && error.response?.status === 401) logout();
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   };
 
-  const login = async (usernameOrEmail: string, password: string) => {
-    setLoading(true);
+  const authenticate = async (url: string, fields: Record<string, string>) => {
     try {
-      const response = await axios.post(API_ENDPOINTS.LOGIN, {
-        username_or_email: usernameOrEmail,
-        password,
-      });
-      const { access_token } = response.data;
-      localStorage.setItem('focal_token', access_token);
-      setToken(access_token);
-    } catch (error: any) {
-      setLoading(false);
-      const detail = error.response?.data?.detail;
-      let errMsg = 'Authentication failed';
-      if (typeof detail === 'string') {
-        errMsg = detail;
-      } else if (Array.isArray(detail)) {
-        errMsg = detail.map((err: any) => `${err.loc[err.loc.length - 1]}: ${err.msg}`).join(', ');
+      const { data } = await axios.post(url, fields, { timeout: 30000 });
+      if (!data?.access_token || !data.user) throw new Error('Invalid server response');
+      localStorage.setItem('focal_token', data.access_token);
+      axios.defaults.headers.common.Authorization = `Bearer ${data.access_token}`;
+      setToken(data.access_token);
+      setUser(data.user);
+    } catch (error) {
+      if (axios.isAxiosError(error)) {
+        const status = error.response?.status;
+        if (!status || status >= 500 || status === 408) {
+          throw new Error('Focal may be waking up or unreachable. Check your connection and try again in a moment.');
+        }
+        if (status === 401) throw new Error('Incorrect email, username or password.');
+        if (status === 429) throw new Error('Too many attempts. Please wait and try again.');
+        const detail = error.response?.data?.detail;
+        if (typeof detail === 'string') throw new Error(detail);
+        if (Array.isArray(detail)) throw new Error(detail.map(item => item.msg).join(' '));
       }
-      throw new Error(errMsg);
+      throw new Error('Could not start your session. Please try again.');
     }
   };
 
-  const register = async (username: string, email: string, password: string) => {
-    setLoading(true);
-    try {
-      const response = await axios.post(API_ENDPOINTS.REGISTER, {
-        username,
-        email,
-        password,
-      });
-      const { access_token } = response.data;
-      localStorage.setItem('focal_token', access_token);
-      setToken(access_token);
-    } catch (error: any) {
-      setLoading(false);
-      const detail = error.response?.data?.detail;
-      let errMsg = 'Registration failed';
-      if (typeof detail === 'string') {
-        errMsg = detail;
-      } else if (Array.isArray(detail)) {
-        errMsg = detail.map((err: any) => `${err.loc[err.loc.length - 1]}: ${err.msg}`).join(', ');
-      }
-      throw new Error(errMsg);
-    }
-  };
+  const login = (usernameOrEmail: string, password: string) =>
+    authenticate(API_ENDPOINTS.LOGIN, { username_or_email: usernameOrEmail.trim(), password });
+
+  const register = (username: string, email: string, password: string) =>
+    authenticate(API_ENDPOINTS.REGISTER, { username: username.trim(), email: email.trim().toLowerCase(), password });
 
   const logout = () => {
     localStorage.removeItem('focal_token');
