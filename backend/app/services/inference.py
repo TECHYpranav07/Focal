@@ -91,6 +91,23 @@ def _run():
             if not str(exc).startswith("Face could not be detected"):
                 raise
             faces = []
+        # Haar opencv misses angled, glasses, or dimly lit faces; fall back to bundled DNN SSD.
+        if path is not None and not faces and detector == "opencv":
+            weights_dir = Path(os.environ.get("DEEPFACE_HOME", str(Path.home()))) / ".deepface/weights"
+            ssd_model = weights_dir / "res10_300x300_ssd_iter_140000.caffemodel"
+            ssd_proto = weights_dir / "deploy.prototxt"
+            if ssd_model.is_file() and ssd_proto.is_file():
+                logger.info("DeepFace.represent retrying with bundled ssd detector")
+                try:
+                    faces = DeepFace.represent(
+                        img_path=image, model_name=model, detector_backend="ssd",
+                        enforce_detection=True,
+                    )
+                    detector = "ssd"
+                except ValueError as exc:
+                    if not str(exc).startswith("Face could not be detected"):
+                        raise
+                    faces = []
         logger.info("DeepFace.represent end detector=%s faces=%d elapsed=%.3fs",
                     detector, len(faces), monotonic() - started)
         print(json.dumps(faces, default=lambda value: value.tolist()), file=output, flush=True)
