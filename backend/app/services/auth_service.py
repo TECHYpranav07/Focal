@@ -15,8 +15,9 @@ _DUMMY_HASH = hash_password("unused login placeholder")
 async def register_user(data: UserRegister, db: AsyncSession) -> tuple[User, str]:
     """Register a new user and return (user, access_token)."""
     email = func.lower(func.trim(User.email))
+    username = func.lower(func.trim(User.username))
     existing = await db.execute(
-        select(User).where((email == data.email) | (User.username == data.username))
+        select(User).where((email == data.email) | (username == data.username.lower()))
     )
     account = existing.scalars().first()
     if account is not None:
@@ -44,10 +45,10 @@ async def register_user(data: UserRegister, db: AsyncSession) -> tuple[User, str
 
 async def authenticate_user(username_or_email: str, password: str, db: AsyncSession) -> tuple[User, str]:
     """Preserve case-sensitive usernames while matching legacy mixed-case emails."""
-    identifier = username_or_email.strip()
-    matches = User.username == identifier
+    identifier = username_or_email.strip().lower()
+    matches = func.lower(func.trim(User.username)) == identifier
     if "@" in identifier:
-        matches |= func.lower(func.trim(User.email)) == identifier.lower()
+        matches |= func.lower(func.trim(User.email)) == identifier
     result = await db.execute(select(User).where(matches).limit(2))
     accounts = result.scalars().all()
     # Fail closed if legacy identifiers collide.
