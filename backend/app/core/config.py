@@ -31,8 +31,8 @@ class Settings(BaseSettings):
 
     # Face matching
     RECOGNITION_MODEL: str = "SFace"
-    SIMILARITY_THRESHOLD: float = 0.40
-    FALLBACK_THRESHOLD: float = 0.35
+    SIMILARITY_THRESHOLD: float = 0.45
+    FALLBACK_THRESHOLD: float = 0.40
     DETECTOR_BACKEND: str = "yunet"
     MATCH_MARGIN: float = 0.04
 

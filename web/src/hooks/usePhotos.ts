@@ -72,6 +72,7 @@ export function useGallery(eventId: string) {
       return data.photos.map((p: any) => ({
         id: String(p.photo_id),
         uri: `${API_BASE_URL}/uploads/photos/${p.filename}`,
+        thumbnail_url: `${API_BASE_URL}/uploads/photos/${p.filename}?thumb=1`,
         full_url: `${API_BASE_URL}/uploads/photos/${p.filename}`,
         confidence: p.best_similarity_score,
         event_id: String(p.event_id),
