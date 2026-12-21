@@ -195,7 +195,9 @@ export default function Dropzone({
       {isUploading && (
         <GlassCard padding="md" style={styles.progressCard}>
           <div style={styles.progressHeader}>
-            <span style={styles.progressTitle}>Uploading photos...</span>
+            <span style={styles.progressTitle}>
+              {uploadProgress >= 100 ? 'Analyzing faces with AI...' : 'Uploading photos...'}
+            </span>
             <span style={styles.progressPercent}>{uploadProgress}%</span>
           </div>
           <div style={styles.progressBarBg}>
@@ -207,7 +209,9 @@ export default function Dropzone({
             />
           </div>
           <span style={styles.progressNotice}>
-            Please stay on this page. Uploading files securely to backend...
+            {uploadProgress >= 100
+              ? 'Upload complete — detecting faces and creating AI embeddings (may take 20–60s on CPU)...'
+              : 'Please stay on this page. Uploading files securely to backend...'}
           </span>
         </GlassCard>
       )}

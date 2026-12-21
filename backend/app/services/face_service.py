@@ -3,6 +3,7 @@
 import logging
 from collections import defaultdict
 import asyncio
+import threading
 import cv2
 
 import numpy as np
@@ -26,6 +27,7 @@ from app.utils.similarity import (
 )
 
 logger = logging.getLogger(__name__)
+_INFERENCE_LOCK = threading.Lock()
 
 
 # ── Clothing Histogram Extraction ─────────────────────────────────────────────
@@ -100,12 +102,13 @@ async def extract_embeddings_from_image(image_path: str) -> list[dict]:
     Returns an empty list when no faces are detected.
     """
     def _represent():
-        return DeepFace.represent(
-            img_path=image_path,
-            model_name=settings.RECOGNITION_MODEL,
-            detector_backend=settings.DETECTOR_BACKEND,
-            enforce_detection=False,
-        )
+        with _INFERENCE_LOCK:
+            return DeepFace.represent(
+                img_path=image_path,
+                model_name=settings.RECOGNITION_MODEL,
+                detector_backend=settings.DETECTOR_BACKEND,
+                enforce_detection=False,
+            )
 
     try:
         loop = asyncio.get_running_loop()
@@ -277,14 +280,6 @@ async def match_faces_for_event(event_id: int, db: AsyncSession) -> dict:
         except Exception as exc:
             logger.error("Failed to process photo %s: %s", photo.id, exc)
             photo.processing_status = "failed"
-        finally:
-            import gc
-            import tensorflow.keras.backend as K
-            try:
-                K.clear_session()
-            except Exception:
-                pass
-            gc.collect()
         await db.flush()
 
     # ── Step 3: Compute member centroids ─────────────────────────────────
