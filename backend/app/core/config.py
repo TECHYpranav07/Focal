@@ -33,7 +33,7 @@ class Settings(BaseSettings):
     RECOGNITION_MODEL: str = "ArcFace"
     SIMILARITY_THRESHOLD: float = 0.38
     FALLBACK_THRESHOLD: float = 0.32
-    DETECTOR_BACKEND: str = "yunet"
+    DETECTOR_BACKEND: str = "opencv"
     INSURANCE_THRESHOLD: float = 0.28
     ENABLE_INSURANCE_MATCHING: bool = False
 

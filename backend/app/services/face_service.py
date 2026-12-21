@@ -3,15 +3,14 @@
 import logging
 from collections import defaultdict
 import asyncio
-import threading
 import cv2
 
 import numpy as np
-from deepface import DeepFace
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
+from app.services.inference import represent
 from app.models.models import (
     Event,
     EventMember,
@@ -27,7 +26,6 @@ from app.utils.similarity import (
 )
 
 logger = logging.getLogger(__name__)
-_INFERENCE_LOCK = threading.Lock()
 
 
 # ── Clothing Histogram Extraction ─────────────────────────────────────────────
@@ -95,41 +93,8 @@ def compare_clothing_histograms(hist1: np.ndarray, hist2: np.ndarray) -> float:
 
 # ── Embedding Extraction ─────────────────────────────────────────────────────
 
-async def extract_embeddings_from_image(image_path: str) -> list[dict]:
-    """Run DeepFace on a single image and return a list of face dicts.
-
-    Each dict has keys: embedding (list[float]), facial_area (dict), face_confidence (float).
-    Returns an empty list when no faces are detected.
-    """
-    def _represent():
-        with _INFERENCE_LOCK:
-            return DeepFace.represent(
-                img_path=image_path,
-                model_name=settings.RECOGNITION_MODEL,
-                detector_backend=settings.DETECTOR_BACKEND,
-                enforce_detection=False,
-            )
-
-    try:
-        loop = asyncio.get_running_loop()
-        results = await loop.run_in_executor(None, _represent)
-    except Exception as exc:
-        logger.error("DeepFace.represent failed for %s: %s", image_path, exc)
-        return []
-
-    faces: list[dict] = []
-    for face_obj in results:
-        embedding = face_obj.get("embedding")
-        if embedding is None:
-            continue
-        facial_area = face_obj.get("facial_area", {})
-        confidence = face_obj.get("face_confidence", 0.0)
-        faces.append({
-            "embedding": embedding,
-            "facial_area": facial_area,
-            "face_confidence": confidence,
-        })
-    return faces
+async def extract_embeddings_from_image(image_path: str, *, selfie: bool = False) -> list[dict]:
+    return await represent(image_path, settings.RECOGNITION_MODEL, settings.DETECTOR_BACKEND, selfie)
 
 
 # ── Per-Photo Processing ─────────────────────────────────────────────────────
@@ -180,7 +145,7 @@ async def process_selfie_embedding(selfie: Selfie, db: AsyncSession) -> bool:
 
     Returns True on success, False if no face was detected.
     """
-    faces = await extract_embeddings_from_image(selfie.file_path)
+    faces = await extract_embeddings_from_image(selfie.file_path, selfie=True)
     if not faces:
         logger.warning("No face detected in selfie %s", selfie.id)
         return False

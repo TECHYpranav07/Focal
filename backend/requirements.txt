@@ -8,8 +8,10 @@ bcrypt>=4.0.0
 python-multipart==0.0.12
 pydantic-settings==2.5.2
 deepface==0.0.93
-opencv-python-headless==4.9.0.80
-tf-keras>=2.16.0,<3.0
+# DeepFace requires opencv-python by name. Docker replaces it with headless.
+opencv-python==4.9.0.80
+tensorflow==2.16.2
+tf-keras==2.16.0
 numpy==1.26.4
 Pillow==10.4.0
 python-dotenv==1.0.1

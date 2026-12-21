@@ -1,3 +1,6 @@
+import logging
+from time import monotonic
+
 from fastapi import APIRouter, Depends, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -7,6 +10,7 @@ from app.models.models import User
 from app.schemas.photo import SelfieResponse, SelfieUploadResponse
 from app.services import event_service, photo_service
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/events", tags=["Selfies"])
 
 
@@ -18,8 +22,16 @@ async def upload_selfies(
     db: AsyncSession = Depends(get_db),
 ):
     """Upload one or more selfies for face matching."""
-    await event_service.verify_membership(event_id, current_user.id, db)
-    selfies = await photo_service.save_selfies(event_id, current_user.id, files, db)
+    started = monotonic()
+    logger.info("Selfie upload start event=%s files=%d", event_id, len(files))
+    try:
+        await event_service.verify_membership(event_id, current_user.id, db)
+        # Release the read transaction before waiting for CPU work.
+        await db.commit()
+        logger.info("Selfie membership verified event=%s elapsed=%.3fs", event_id, monotonic() - started)
+        selfies = await photo_service.save_selfies(event_id, current_user.id, files, db)
+    finally:
+        logger.info("Selfie upload end event=%s elapsed=%.3fs", event_id, monotonic() - started)
     return SelfieUploadResponse(
         message=f"{len(selfies)} selfie(s) uploaded successfully",
         selfies=[

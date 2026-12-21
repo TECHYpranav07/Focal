@@ -1,10 +1,14 @@
+import asyncio
 import os
 
 # Limit TensorFlow CPU memory footprint and thread pools to prevent container OOM crashes
 os.environ["OMP_NUM_THREADS"] = "1"
 os.environ["TF_NUM_INTRAOP_THREADS"] = "1"
 os.environ["TF_NUM_INTEROP_THREADS"] = "1"
-os.environ["TF_CPP_MIN_LOG_LEVEL"] = "3"
+os.environ["TF_CPP_MIN_LOG_LEVEL"] = "2"
+os.environ["TF_ENABLE_ONEDNN_OPTS"] = "0"
+os.environ["OPENBLAS_NUM_THREADS"] = "1"
+os.environ["MKL_NUM_THREADS"] = "1"
 
 import logging
 from contextlib import asynccontextmanager
@@ -18,6 +22,7 @@ from app.api.v1.router import api_router
 from app.core.config import settings
 from app.db.base import Base
 from app.db.session import engine
+from app.services.inference import represent, stop_worker
 
 # Import all models so they are registered with Base.metadata
 from app.models import models as _models  # noqa: F401
@@ -95,12 +100,23 @@ async def lifespan(app: FastAPI):
                 "   Skipping database reset for now."
             )
 
-    logger.info("Focal backend is ready!")
-    yield
+    async def warmup():
+        try:
+            await represent(None, settings.RECOGNITION_MODEL, settings.DETECTOR_BACKEND)
+        except Exception:
+            logger.exception("Face warmup failed, will retry on demand")
 
-    # ── Shutdown ─────────────────────────────────────────────────────────
-    logger.info("Shutting down...")
-    await engine.dispose()
+    # Keep health checks available during cold TensorFlow initialization.
+    warmup_task = asyncio.create_task(warmup())
+    logger.info("Focal backend is ready!")
+    try:
+        yield
+    finally:
+        logger.info("Shutting down...")
+        warmup_task.cancel()
+        await asyncio.gather(warmup_task, return_exceptions=True)
+        await stop_worker()
+        await engine.dispose()
 
 
 app = FastAPI(

@@ -2,14 +2,20 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 from app.core.config import settings
 
-connect_args = {}
+options = {}
 if settings.DATABASE_URL.startswith("sqlite"):
-    connect_args = {"check_same_thread": False}
+    options = {"connect_args": {"check_same_thread": False}}
+elif settings.DATABASE_URL.startswith("postgresql+asyncpg://"):
+    options = dict(
+        pool_size=4, max_overflow=2, pool_timeout=10, pool_recycle=900,
+        pool_use_lifo=True, pool_pre_ping=True,
+        connect_args={"timeout": 10, "command_timeout": 30},
+    )
 
 engine = create_async_engine(
     settings.DATABASE_URL,
     echo=False,
-    connect_args=connect_args,
+    **options,
 )
 
 async_session_factory = async_sessionmaker(
