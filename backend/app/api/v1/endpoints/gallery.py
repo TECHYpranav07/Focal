@@ -1,10 +1,11 @@
 from fastapi import APIRouter, Depends
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import noload
 
 from app.core.deps import get_current_user
 from app.db.session import get_db
-from app.models.models import Event, Match, Photo, User
+from app.models.models import Event, FaceEmbedding, Match, Photo, User
 from app.schemas.gallery import GalleryPhotoResponse, GalleryResponse
 from app.services import event_service
 
@@ -20,13 +21,16 @@ async def get_gallery(
     """Get the personal gallery of matched photos for the current user in an event."""
     await event_service.verify_membership(event_id, current_user.id, db)
 
-    # Get event info
-    event_result = await db.execute(select(Event).where(Event.id == event_id))
+    # Get event info without cascading selectin relationships
+    event_result = await db.execute(
+        select(Event).options(noload("*")).where(Event.id == event_id)
+    )
     event = event_result.scalar_one()
 
-    # Get all matches for this user in this event
+    # Get all matches for this user in this event (no relationship cascade)
     matches_result = await db.execute(
         select(Match)
+        .options(noload("*"))
         .where(Match.event_id == event_id, Match.user_id == current_user.id)
         .order_by(Match.similarity_score.desc())
     )
@@ -40,13 +44,42 @@ async def get_gallery(
         elif match.similarity_score > best_by_photo[match.photo_id].similarity_score:
             best_by_photo[match.photo_id] = match
 
-    # Build gallery items
+    # Build gallery items using targeted lightweight queries (avoids binary embedding loads)
     gallery_photos: list[GalleryPhotoResponse] = []
     photo_ids = list(best_by_photo.keys())
     if photo_ids:
-        photos_result = await db.execute(select(Photo).where(Photo.event_id == event_id, Photo.id.in_(photo_ids)))
+        photos_result = await db.execute(
+            select(Photo)
+            .options(noload("*"))
+            .where(Photo.event_id == event_id, Photo.id.in_(photo_ids))
+        )
         photos_by_id = {p.id: p for p in photos_result.scalars().all()}
-        
+
+        fe_result = await db.execute(
+            select(
+                FaceEmbedding.id,
+                FaceEmbedding.photo_id,
+                FaceEmbedding.bbox_x,
+                FaceEmbedding.bbox_y,
+                FaceEmbedding.bbox_w,
+                FaceEmbedding.bbox_h,
+            ).where(FaceEmbedding.photo_id.in_(photo_ids))
+        )
+        faces_by_photo: dict[int, list[dict]] = {}
+        match_by_face = {m.face_embedding_id: m for m in matches}
+        for fe_id, p_id, bx, by, bw, bh in fe_result.all():
+            m = match_by_face.get(fe_id)
+            faces_by_photo.setdefault(p_id, []).append({
+                "id": fe_id,
+                "bbox_x": bx,
+                "bbox_y": by,
+                "bbox_w": bw,
+                "bbox_h": bh,
+                "matched_user_id": m.user_id if m else None,
+                "matched_username": current_user.username if m else None,
+                "similarity_score": m.similarity_score if m else None,
+            })
+
         for photo_id, best_match in best_by_photo.items():
             photo = photos_by_id.get(photo_id)
             if photo is None:
@@ -59,7 +92,7 @@ async def get_gallery(
                     event_id=photo.event_id,
                     best_similarity_score=best_match.similarity_score,
                     matched_at=best_match.created_at,
-                    faces=photo.faces,
+                    faces=faces_by_photo.get(photo_id, []),
                 )
             )
 
@@ -93,6 +126,7 @@ async def download_gallery_zip(
     # Get all matches for this user in this event
     matches_result = await db.execute(
         select(Match)
+        .options(noload("*"))
         .where(Match.event_id == event_id, Match.user_id == current_user.id)
     )
     matches = matches_result.scalars().all()
@@ -102,7 +136,9 @@ async def download_gallery_zip(
         raise HTTPException(status_code=400, detail="No matched photos found to download")
 
     photos_result = await db.execute(
-        select(Photo).where(Photo.event_id == event_id, Photo.id.in_(photo_ids))
+        select(Photo)
+        .options(noload("*"))
+        .where(Photo.event_id == event_id, Photo.id.in_(photo_ids))
     )
     photos = photos_result.scalars().all()
 
