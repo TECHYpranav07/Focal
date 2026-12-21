@@ -1,29 +1,40 @@
 import uuid
+from io import BytesIO
+from struct import error as StructError
 from pathlib import Path
 
 from fastapi import HTTPException, UploadFile, status
+from PIL import Image
+from starlette.concurrency import run_in_threadpool
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
-from app.models.models import EventMember, Photo, Selfie
+from app.models.models import EventMember, Match, Photo, Selfie
 
-ALLOWED_IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp", "image/heic", "image/heif"}
-
-
-def _validate_image(file: UploadFile) -> None:
-    """Validate that the uploaded file is an allowed image type."""
-    if file.content_type not in ALLOWED_IMAGE_TYPES:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Invalid file type: {file.content_type}. Allowed: {', '.join(ALLOWED_IMAGE_TYPES)}",
-        )
+MAX_IMAGE_BYTES = 15 * 1024 * 1024
+IMAGE_FORMATS = {".jpg": "JPEG", ".jpeg": "JPEG", ".png": "PNG", ".webp": "WEBP"}
 
 
-def _generate_filename(original_filename: str) -> str:
-    """Generate a UUID-based filename preserving the original extension."""
-    ext = Path(original_filename).suffix if original_filename else ".jpg"
-    return f"{uuid.uuid4().hex}{ext}"
+def _verify_image(content: bytes, expected: str) -> None:
+    try:
+        with Image.open(BytesIO(content), formats=[expected]) as image:
+            image.verify()
+    except (OSError, ValueError, SyntaxError, StructError, Image.DecompressionBombError) as exc:
+        raise HTTPException(400, "Invalid image or mismatched extension") from exc
+
+
+async def _save_image(file: UploadFile, directory: Path) -> Path:
+    extension = Path(file.filename or "").suffix.lower()
+    if extension not in IMAGE_FORMATS:
+        raise HTTPException(400, "Expected a .jpg, .jpeg, .png or .webp image")
+    content = await file.read(MAX_IMAGE_BYTES + 1)
+    if len(content) > MAX_IMAGE_BYTES:
+        raise HTTPException(413, "Image exceeds the 15 MB limit")
+    await run_in_threadpool(_verify_image, content, IMAGE_FORMATS[extension])
+    path = directory / f"{uuid.uuid4().hex}{extension}"
+    await run_in_threadpool(path.write_bytes, content)
+    return path
 
 
 async def save_photos(
@@ -39,18 +50,12 @@ async def save_photos(
     saved_photos: list[Photo] = []
 
     for file in files:
-        _validate_image(file)
-        filename = _generate_filename(file.filename or "photo.jpg")
-        file_path = photos_dir / filename
-
-        # Write file to disk
-        content = await file.read()
-        file_path.write_bytes(content)
+        file_path = await _save_image(file, photos_dir)
 
         photo = Photo(
             event_id=event_id,
             uploaded_by=user_id,
-            filename=filename,
+            filename=file_path.name,
             file_path=str(file_path),
             processing_status="pending",
         )
@@ -64,12 +69,17 @@ async def save_photos(
     return saved_photos
 
 
-async def get_event_photos(event_id: int, db: AsyncSession) -> list[Photo]:
-    """Get all photos for an event."""
-    result = await db.execute(
-        select(Photo).where(Photo.event_id == event_id).order_by(Photo.created_at.desc())
-    )
-    return list(result.scalars().all())
+def visible_photos(member: EventMember):
+    """Hosts see all event photos. Members see their uploads and personal matches."""
+    query = select(Photo).where(Photo.event_id == member.event_id)
+    if member.role == "host":
+        return query
+    matched = select(Match.id).where(
+        Match.event_id == Photo.event_id,
+        Match.photo_id == Photo.id,
+        Match.user_id == member.user_id,
+    ).exists()
+    return query.where((Photo.uploaded_by == member.user_id) | matched)
 
 
 async def save_selfies(
@@ -88,13 +98,7 @@ async def save_selfies(
     saved_selfies: list[Selfie] = []
 
     for file in files:
-        _validate_image(file)
-        filename = _generate_filename(file.filename or "selfie.jpg")
-        file_path = selfies_dir / filename
-
-        # Write file to disk
-        content = await file.read()
-        file_path.write_bytes(content)
+        file_path = await _save_image(file, selfies_dir)
 
         # Validate that exactly one face is present in the selfie
         faces = await extract_embeddings_from_image(str(file_path))
@@ -102,13 +106,13 @@ async def save_selfies(
             file_path.unlink(missing_ok=True)
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Selfie '{file.filename}' rejected: No face detected. Please upload a clear photo of your face."
+                detail=f"Selfie rejected: No face detected. Please upload a clear photo of your face."
             )
         elif len(faces) > 1:
             file_path.unlink(missing_ok=True)
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Selfie '{file.filename}' rejected: {len(faces)} faces detected. Selfies must contain exactly one face (no group photos)."
+                detail=f"Selfie rejected: {len(faces)} faces detected. Selfies must contain exactly one face (no group photos)."
             )
 
         emb_bytes = embedding_to_bytes(faces[0]["embedding"])
@@ -116,7 +120,7 @@ async def save_selfies(
         selfie = Selfie(
             event_id=event_id,
             user_id=user_id,
-            filename=filename,
+            filename=file_path.name,
             file_path=str(file_path),
             embedding=emb_bytes,
         )

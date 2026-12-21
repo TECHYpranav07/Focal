@@ -44,7 +44,7 @@ async def get_gallery(
     gallery_photos: list[GalleryPhotoResponse] = []
     photo_ids = list(best_by_photo.keys())
     if photo_ids:
-        photos_result = await db.execute(select(Photo).where(Photo.id.in_(photo_ids)))
+        photos_result = await db.execute(select(Photo).where(Photo.event_id == event_id, Photo.id.in_(photo_ids)))
         photos_by_id = {p.id: p for p in photos_result.scalars().all()}
         
         for photo_id, best_match in best_by_photo.items():
@@ -82,7 +82,7 @@ async def download_gallery_zip(
     db: AsyncSession = Depends(get_db),
 ):
     """Download all matched photos for the current user in a single ZIP file."""
-    import io
+    import tempfile
     import zipfile
     from pathlib import Path
     from fastapi import HTTPException
@@ -102,21 +102,23 @@ async def download_gallery_zip(
         raise HTTPException(status_code=400, detail="No matched photos found to download")
 
     photos_result = await db.execute(
-        select(Photo).where(Photo.id.in_(photo_ids))
+        select(Photo).where(Photo.event_id == event_id, Photo.id.in_(photo_ids))
     )
     photos = photos_result.scalars().all()
 
-    # Create ZIP in memory
-    zip_io = io.BytesIO()
-    with zipfile.ZipFile(zip_io, "w", zipfile.ZIP_DEFLATED) as zip_file:
-        for photo in photos:
-            file_path = Path(photo.file_path)
-            if file_path.exists():
-                zip_file.write(file_path, arcname=photo.filename)
+    def stream_archive():
+        with tempfile.SpooledTemporaryFile(max_size=10 * 1024 * 1024) as archive:
+            with zipfile.ZipFile(archive, "w", zipfile.ZIP_STORED) as zip_file:
+                for photo in photos:
+                    file_path = Path(photo.file_path)
+                    if file_path.is_file():
+                        zip_file.write(file_path, arcname=photo.filename)
+            archive.seek(0)
+            while chunk := archive.read(64 * 1024):
+                yield chunk
 
-    zip_io.seek(0)
     return StreamingResponse(
-        zip_io,
+        stream_archive(),
         media_type="application/zip",
         headers={
             "Content-Disposition": f"attachment; filename=focal_gallery_{event_id}.zip"

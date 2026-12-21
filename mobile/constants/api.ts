@@ -4,37 +4,37 @@ import { Platform } from 'react-native';
 // iOS simulator / web uses localhost directly
 const getBaseUrl = (): string => {
   if (Platform.OS === 'android') {
-    return 'http://10.0.2.2:8000';
+    return 'http://10.0.2.2:7860';
   }
-  return 'http://localhost:8000';
+  return 'http://localhost:7860';
 };
 
 export const API_CONFIG = {
-  BASE_URL: getBaseUrl(),
+  BASE_URL: process.env.EXPO_PUBLIC_API_URL?.replace(/\/+$/, '') || getBaseUrl(),
   TIMEOUT: 30000,
   UPLOAD_TIMEOUT: 120000,
   ENDPOINTS: {
     // Auth
-    LOGIN: '/api/auth/login',
-    REGISTER: '/api/auth/register',
-    ME: '/api/auth/me',
-    REFRESH: '/api/auth/refresh',
+    LOGIN: '/api/v1/auth/login',
+    REGISTER: '/api/v1/auth/register',
+    ME: '/api/v1/auth/me',
+    REFRESH: '/api/v1/auth/refresh',
 
     // Events
-    EVENTS: '/api/events',
-    EVENT_DETAIL: (id: string) => `/api/events/${id}`,
-    EVENT_JOIN: '/api/events/join',
-    EVENT_MEMBERS: (id: string) => `/api/events/${id}/members`,
-    EVENT_PROCESS: (id: string) => `/api/events/${id}/process`,
+    EVENTS: '/api/v1/events',
+    EVENT_DETAIL: (id: string) => `/api/v1/events/${id}`,
+    EVENT_JOIN: '/api/v1/events/join',
+    EVENT_MEMBERS: (id: string) => `/api/v1/events/${id}/members`,
+    EVENT_PROCESS: (id: string) => `/api/v1/events/${id}/process`,
 
     // Photos
-    UPLOAD_PHOTOS: (eventId: string) => `/api/events/${eventId}/photos`,
-    UPLOAD_SELFIES: (eventId: string) => `/api/events/${eventId}/selfies`,
-    GALLERY: (eventId: string) => `/api/events/${eventId}/gallery`,
-    PHOTO_DOWNLOAD: (photoId: string) => `/api/photos/${photoId}/download`,
+    UPLOAD_PHOTOS: (eventId: string) => `/api/v1/events/${eventId}/photos`,
+    UPLOAD_SELFIES: (eventId: string) => `/api/v1/events/${eventId}/selfies`,
+    GALLERY: (eventId: string) => `/api/v1/events/${eventId}/gallery`,
+    PHOTO_DOWNLOAD: (photoId: string) => `/api/v1/photos/${photoId}/download`,
 
     // Processing
-    PROCESSING_STATUS: (eventId: string) => `/api/events/${eventId}/status`,
+    PROCESSING_STATUS: (eventId: string) => `/api/v1/events/${eventId}/process/status`,
   },
 } as const;
 

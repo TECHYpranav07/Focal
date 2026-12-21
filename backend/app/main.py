@@ -10,6 +10,7 @@ import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
+from sqlalchemy import inspect, text
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -36,16 +37,11 @@ async def lifespan(app: FastAPI):
     logger.info("Creating database tables...")
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
-        from sqlalchemy import text
-        try:
-            dialect_name = conn.dialect.name
-            if dialect_name == "postgresql":
-                await conn.execute(text("ALTER TABLE face_embeddings ADD COLUMN clothing_hist BYTEA"))
-            else:
-                await conn.execute(text("ALTER TABLE face_embeddings ADD COLUMN clothing_hist BLOB"))
-            logger.info("Successfully added clothing_hist column to face_embeddings")
-        except Exception:
-            pass
+        columns = await conn.run_sync(lambda sync: inspect(sync).get_columns("face_embeddings"))
+        if not any(column["name"] == "clothing_hist" for column in columns):
+            binary_type = "BYTEA" if conn.dialect.name == "postgresql" else "BLOB"
+            await conn.execute(text(f"ALTER TABLE face_embeddings ADD COLUMN clothing_hist {binary_type}"))
+            logger.info("Added clothing_hist column to face_embeddings")
 
     # Reset face matching state if the recognition model has changed or if we need to migrate clothing histograms
     version_file = Path(settings.UPLOAD_DIR) / "model_version.txt"

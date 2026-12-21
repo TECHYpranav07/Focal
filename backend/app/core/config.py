@@ -35,7 +35,7 @@ class Settings(BaseSettings):
     FALLBACK_THRESHOLD: float = 0.32
     DETECTOR_BACKEND: str = "retinaface"
     INSURANCE_THRESHOLD: float = 0.28
-    ENABLE_INSURANCE_MATCHING: bool = True
+    ENABLE_INSURANCE_MATCHING: bool = False
 
     # Migrations
     ALLOW_DESTRUCTIVE_MIGRATION: bool = False

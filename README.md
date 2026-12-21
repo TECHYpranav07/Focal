@@ -81,7 +81,8 @@ graph TD
 
 You can boot the entire stack (backend + frontend) in a single command using Docker Compose:
 ```bash
-docker-compose up --build
+export SECRET_KEY="$(openssl rand -hex 32)"  # Generate once and keep stable across restarts
+docker compose up --build
 ```
 - Web Client: `http://localhost:5173`
 - Backend API: `http://localhost:7860`
@@ -98,24 +99,26 @@ docker-compose up --build
 | `DEBUG` | Enables development fallback secret keys and logs warning. | `false` |
 | `PORT` | Port the FastAPI application listens on. | `7860` |
 | `DATABASE_URL` | SQLite async connection URL. | `sqlite+aiosqlite:///./focal.db` |
-| `CORS_ORIGINS` | Comma-separated list of allowed origins. | `*` |
+| `CORS_ORIGINS` | Additional allowed origins, comma-separated. Local development origins are built in. | Empty |
 | `RECOGNITION_MODEL` | Face recognition model for embeddings. | `ArcFace` |
 | `DETECTOR_BACKEND` | Face detector model backend. | `retinaface` |
 | `SIMILARITY_THRESHOLD` | Minimum cosine similarity score for face matches ($\ge 0.38$). | `0.38` |
 | `FALLBACK_THRESHOLD` | Relaxed matching threshold fallback ($\ge 0.32$). | `0.32` |
 | `INSURANCE_THRESHOLD` | Absolute minimum similarity score if no faces match ($\ge 0.28$). | `0.28` |
-| `ENABLE_INSURANCE_MATCHING`| Enables distribution insurance to prevent unassigned photos. | `true` |
+| `ENABLE_INSURANCE_MATCHING`| Enables distribution insurance to prevent unassigned photos. | `false` |
 | `ALLOW_DESTRUCTIVE_MIGRATION`| Allows DB tables to reset on model change to prevent crashes. | `false` |
 
 ### Web Client Configuration (`web/.env`)
 
 | Variable | Description | Example |
 | :--- | :--- | :--- |
-| `VITE_API_URL` | Base URL of the running FastAPI backend. | `https://techy-pranav-07-focal-backend.hf.space` |
+| `VITE_API_URL` | Base URL of the running FastAPI backend. | `http://localhost:7860` |
 
 ---
 
 ## ☁️ Production Deployment
+
+**Vercel + Render beta** — Deploy `backend/` as a single Docker service on Render. Mount a persistent disk writable by UID 10001 at `/app/uploads` for images and the default SQLite database. Set a stable `SECRET_KEY`, keep destructive migration disabled, and set `CORS_ORIGINS` to the Vercel origin. Deploy `web/` on Vercel with `VITE_API_URL` set to the Render service origin.
 
 ### 1. Backend — Hugging Face Spaces (Docker SDK)
 
@@ -123,7 +126,6 @@ docker-compose up --build
 2. Choose **Docker** as the SDK and use the **Blank** template.
 3. In your Space's Settings, add your environment secrets:
    - `SECRET_KEY`: A secure random password (e.g. `openssl rand -hex 32`).
-   - `ALLOW_DESTRUCTIVE_MIGRATION`: `true` (on initial run to establish tables).
 4. Clone the repository and push only the `backend` folder contents, OR push the repository contents directly to the Space's Git remote. Hugging Face will automatically build and start the Docker container on port `7860`.
 
 ### 2. Frontend — Vercel
