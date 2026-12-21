@@ -7,7 +7,7 @@ if settings.DATABASE_URL.startswith("sqlite"):
     options = {"connect_args": {"check_same_thread": False}}
 elif settings.DATABASE_URL.startswith("postgresql+asyncpg://"):
     options = dict(
-        pool_size=4, max_overflow=2, pool_timeout=10, pool_recycle=900,
+        pool_size=10, max_overflow=10, pool_timeout=30, pool_recycle=900,
         pool_use_lifo=True, pool_pre_ping=True,
         connect_args={"timeout": 10, "command_timeout": 30},
     )
